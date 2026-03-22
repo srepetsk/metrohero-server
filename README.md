@@ -73,13 +73,13 @@ The setup instructions below are for Ubuntu 16.04. They may work for newer versi
 	timedatectl set-timezone America/New_York
 	```
    
-3. Install PostgreSQL 10:
+3. Install PostgreSQL 14:
 	```
 	sudo add-apt-repository 'deb http://apt.postgresql.org/pub/repos/apt/ xenial-pgdg main'
 	wget --quiet -O - https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo apt-key add -
 	sudo apt update
 	# NOTE: postgresql 10 specifically, and not a newer version, is currently a requirement
-	sudo apt install postgresql-10
+	sudo apt install postgresql-14
 	```
 
 4. Set `postgres` user's password to `postgres`:
@@ -101,12 +101,19 @@ The setup instructions below are for Ubuntu 16.04. They may work for newer versi
     psql -f sql/sql_routines.sql
     ```
 
-7. Edit `classes/application.properties` and set the correct Postgres password
+7. Create a folder, download, and unzip `metrohero-server` (the entire Git repo contents) inside of it. For example:
+- wget https://github.com/srepetsk/metrohero-server/archive/refs/heads/develop.zip
+- cd ~/dev/
+- unzip -d metrohero-server metrohero-server-develop.zip
+
+7. Edit `metrohero-server/src/main/resources/application.properties` and set the correct Postgres password
 
 8. Symlink the properties and logging configuration files into the root directory of the project
+- **Note**: It's useful to keep these outside the project 
 	```
-	ln -s classes/application.properties .
-	ln -s classes/logback.xml .
+	cd metrohero-server
+	ln -s ~/dev/application.properties .
+	ln -s ~/dev/logback.xml .
 	```
 
 7. Run the Spring Boot application targeting the `Application` Java class. This will populate the `metrohero` database. Once the application is running, stop it and continue to the next step to continue setup. See the Usage section of this README if you need help starting the server.
@@ -190,3 +197,28 @@ When a Metrorail line's route changes (e.g. Yellow Line extension to Greenbelt),
    - Use the WMATA Standard Routes API (https://developer.wmata.com/) to fetch the latest track circuit sequences.
    - Update `src/main/resources/StandardRoutes.json` in the `metrohero-server` repository with the response data.
    - Update `src/standard-routes.json` in the `metrohero-webapp` repository with the same data.
+
+## Deploying MetroHero
+* Download source of MetroHero-Server from Github (will be a zip)
+* Download the built artifacts of MetroHero-Webapp (will be a zip)
+* Upload both to the MH server, i.e. into ~/dev
+* Unzip the metrohero-server folder first into i.e. `~/dev/metrohero-server/`
+	```bash
+	metrohero@metrohero-dev:~/dev# ls metrohero-server
+	LICENSE  README.md  docker-compose.yml  dockerfile  docs  metrohero.jks  metrohero.p12  pom.xml  server.crt  sql  src
+	```
+* Unzip the metrohero-webapp zip into the webapp directory in the Server repository
+	```bash
+	metroher@metrohero-dev:~/dev# unzip -d metrohero-server/src/main/webapp/ metrohero-webapp.zip
+	Archive:  metrohero-webapp.zip
+	replace metrohero-server/src/main/webapp/fonts/metrohero.eot? [y]es, [n]o, [A]ll, [N]one, [r]ename: A
+	```
+* `cd` into the `metrohero-server` folder and symlink in some configuration items
+	```bash
+	ln -s ~/dev/application.properties ~/dev/metrohero-server/src/main/resources/
+	ln -s ~/dev/logback.xml ~/dev/metrohero-server/src/main/resources/
+	ln -s ~/server/prod/keystore.p12 .
+	```
+
+* Start up the server
+	`./startServer.sh`

@@ -6,7 +6,11 @@ The setup instructions below assume that docker or docker desktop have already b
 
 1. Follow instructions in Usage note 1 to obtain WMATA keys.
 
-2. Add WMATA keys to the application-dev.properties file, replacing the "\<populate\>" 
+2. Create a `.env` file in the `metrohero-server` root directory (it is gitignored) with your WMATA API keys. `docker-compose.yml` passes these into the container via environment variables, overriding the `<populate>` placeholders in `application-dev.properties`:
+	```env
+	WMATA_PRODUCTION_APIKEY=your-primary-key
+	WMATA_DEVELOPMENT_APIKEY=your-secondary-key
+	```
 
 3. Build the spring boot jar file:
 	```
@@ -18,9 +22,13 @@ The setup instructions below assume that docker or docker desktop have already b
 	docker build --tag=metrorailserver:1.0-SNAPSHOT .
 	```
 
-5. Spin up the spring boot image and postgres with docker compose:
+5. Spin up the spring boot image and postgres with docker compose (Docker Compose automatically loads the `.env` file from the `metrohero-server` directory):
 	```
 	docker compose up
+	```
+	Alternatively, you can pass the keys inline without a `.env` file:
+	```
+	WMATA_DEVELOPMENT_APIKEY=your-secondary-key WMATA_PRODUCTION_APIKEY=your-primary-key docker compose up
 	```
 
 6. Once postgres and spring boot have started, open another terminal and populate the station_to_station_travel_time table in postgres:

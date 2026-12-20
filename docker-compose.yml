@@ -1,7 +1,7 @@
 version: '3'
 services:
   db:
-    image: postgres:10-alpine
+    image: postgres:14-alpine
     restart: always
     environment:
       - POSTGRES_DB=metrohero
@@ -9,7 +9,7 @@ services:
       - POSTGRES_PASSWORD=pass_test
       - PGUSER=postgres
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready", "--username", "postgres", "--dbname", "metrohero"]
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "metrohero"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -33,6 +33,9 @@ services:
       SPRING_DATASOURCE_USERNAME: postgres
       SPRING_DATASOURCE_PASSWORD: pass_test
       SPRING_PROFILES_ACTIVE: dev
+      SERVER_PORT: 9443
+      WMATA_PRODUCTION_APIKEY: ${WMATA_PRODUCTION_APIKEY:-}
+      WMATA_DEVELOPMENT_APIKEY: ${WMATA_DEVELOPMENT_APIKEY:-}
     volumes:
       - appdata:/Users/larryballance/metroherodata/server
 

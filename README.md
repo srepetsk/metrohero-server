@@ -6,7 +6,11 @@ The setup instructions below assume that docker or docker desktop have already b
 
 1. Follow instructions in Usage note 1 to obtain WMATA keys.
 
-2. Add WMATA keys to the application-dev.properties file, replacing the "\<populate\>" 
+2. Create a `.env` file in the `metrohero-server` root directory (it is gitignored) with your WMATA API keys. `docker-compose.yml` passes these into the container via environment variables, overriding the `<populate>` placeholders in `application-dev.properties`:
+	```env
+	WMATA_PRODUCTION_APIKEY=your-primary-key
+	WMATA_DEVELOPMENT_APIKEY=your-secondary-key
+	```
 
 3. Build the spring boot jar file:
 	```
@@ -18,9 +22,13 @@ The setup instructions below assume that docker or docker desktop have already b
 	docker build --tag=metrorailserver:1.0-SNAPSHOT .
 	```
 
-5. Spin up the spring boot image and postgres with docker compose:
+5. Spin up the spring boot image and postgres with docker compose (Docker Compose automatically loads the `.env` file from the `metrohero-server` directory):
 	```
 	docker compose up
+	```
+	Alternatively, you can pass the keys inline without a `.env` file:
+	```
+	WMATA_DEVELOPMENT_APIKEY=your-secondary-key WMATA_PRODUCTION_APIKEY=your-primary-key docker compose up
 	```
 
 6. Once postgres and spring boot have started, open another terminal and populate the station_to_station_travel_time table in postgres:
@@ -73,13 +81,13 @@ The setup instructions below are for Ubuntu 16.04. They may work for newer versi
 	timedatectl set-timezone America/New_York
 	```
    
-3. Install PostgreSQL 10:
+3. Install PostgreSQL 14:
 	```
 	sudo add-apt-repository 'deb http://apt.postgresql.org/pub/repos/apt/ xenial-pgdg main'
 	wget --quiet -O - https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo apt-key add -
 	sudo apt update
 	# NOTE: postgresql 10 specifically, and not a newer version, is currently a requirement
-	sudo apt install postgresql-10
+	sudo apt install postgresql-14
 	```
 
 4. Set `postgres` user's password to `postgres`:
@@ -101,12 +109,19 @@ The setup instructions below are for Ubuntu 16.04. They may work for newer versi
     psql -f sql/sql_routines.sql
     ```
 
-7. Edit `classes/application.properties` and set the correct Postgres password
+7. Create a folder, download, and unzip `metrohero-server` (the entire Git repo contents) inside of it. For example:
+- wget https://github.com/srepetsk/metrohero-server/archive/refs/heads/develop.zip
+- cd ~/dev/
+- unzip -d metrohero-server metrohero-server-develop.zip
+
+7. Edit `metrohero-server/src/main/resources/application.properties` and set the correct Postgres password
 
 8. Symlink the properties and logging configuration files into the root directory of the project
+- **Note**: It's useful to keep these outside the project 
 	```
-	ln -s classes/application.properties .
-	ln -s classes/logback.xml .
+	cd metrohero-server
+	ln -s ~/dev/application.properties .
+	ln -s ~/dev/logback.xml .
 	```
 
 7. Run the Spring Boot application targeting the `Application` Java class. This will populate the `metrohero` database. Once the application is running, stop it and continue to the next step to continue setup. See the Usage section of this README if you need help starting the server.
@@ -178,3 +193,40 @@ Server repo:
 
 ## Configure length of train tracking history
 By default, MetroHero will attmept to store up to 24 months of historical train location data. This configuration can be found in `src/main/java/com/jamespizzurro/metrorailserver/repository/TrainStatusRepository.java`, and adjusted up or down as appropriate for your environment. A lower history setting is likely more appropriate for a dev, rather than a production, environment.
+
+## Handling Route Changes
+When a Metrorail line's route changes (e.g. Yellow Line extension to Greenbelt), the following updates are required:
+
+1. **Update Station Lists (Webapp):**
+   - Edit the relevant `src/<color>_stations.json` file(s) in the `metrohero-webapp` repository.
+   - Ensure the station order reflects the new route and that `LineCode` properties are updated for all affected stations.
+
+2. **Update Standard Routes:**
+   - Use the WMATA Standard Routes API (https://developer.wmata.com/) to fetch the latest track circuit sequences.
+   - Update `src/main/resources/StandardRoutes.json` in the `metrohero-server` repository with the response data.
+   - Update `src/standard-routes.json` in the `metrohero-webapp` repository with the same data.
+
+## Deploying MetroHero
+* Download source of MetroHero-Server from Github (will be a zip)
+* Download the built artifacts of MetroHero-Webapp (will be a zip)
+* Upload both to the MH server, i.e. into ~/dev
+* Unzip the metrohero-server folder first into i.e. `~/dev/metrohero-server/`
+	```bash
+	metrohero@metrohero-dev:~/dev# ls metrohero-server
+	LICENSE  README.md  docker-compose.yml  dockerfile  docs  metrohero.jks  metrohero.p12  pom.xml  server.crt  sql  src
+	```
+* Unzip the metrohero-webapp zip into the webapp directory in the Server repository
+	```bash
+	metroher@metrohero-dev:~/dev# unzip -d metrohero-server/src/main/webapp/ metrohero-webapp.zip
+	Archive:  metrohero-webapp.zip
+	replace metrohero-server/src/main/webapp/fonts/metrohero.eot? [y]es, [n]o, [A]ll, [N]one, [r]ename: A
+	```
+* `cd` into the `metrohero-server` folder and symlink in some configuration items
+	```bash
+	ln -s ~/dev/application.properties ~/dev/metrohero-server/src/main/resources/
+	ln -s ~/dev/logback.xml ~/dev/metrohero-server/src/main/resources/
+	ln -s ~/server/prod/keystore.p12 .
+	```
+
+* Start up the server
+	`./startServer.sh`

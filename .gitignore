@@ -23,3 +23,5 @@ target
 /.vscode/
 
 /track-circuit-diagram.gv.txt
+
+.env

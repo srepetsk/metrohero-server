@@ -104,8 +104,8 @@ public class Application implements WebMvcConfigurer, AsyncConfigurer {
         Connector connector = new Connector(TomcatServletWebServerFactory.DEFAULT_PROTOCOL);
         connector.setScheme("http");
         connector.setSecure(false);
-        connector.setPort(this.configUtil.isDevelopmentMode() ? 8080 : 80);
-        connector.setRedirectPort(this.configUtil.isDevelopmentMode() ? 9443 : 443);
+        connector.setPort(this.configUtil.getServerPortHttp());
+        connector.setRedirectPort(this.configUtil.getServerPortHttps());
         return connector;
     }
 

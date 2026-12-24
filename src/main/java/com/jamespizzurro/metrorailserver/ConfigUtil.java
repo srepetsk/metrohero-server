@@ -11,6 +11,12 @@ public class ConfigUtil {
     @Value("${developmentmode}")
     private Boolean developmentmode;
 
+    @Value("${server.port.http}")
+    private Integer serverPortHttp;
+
+    @Value("${server.port.https}")
+    private Integer serverPortHttps;
+
     @Value("${wmata.production.apikey}")
     private String wmataProductionApiKey;
 
@@ -31,6 +37,14 @@ public class ConfigUtil {
 
     public boolean isDevelopmentMode() {
         return developmentmode;
+    }
+
+    public int getServerPortHttp() {
+        return serverPortHttp;
+    }
+
+    public int getServerPortHttps() {
+        return serverPortHttps;
     }
 
     public String getWmataApiKey() {

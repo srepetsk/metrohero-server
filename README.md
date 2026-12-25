@@ -36,6 +36,7 @@ The setup instructions below assume that docker or docker desktop have already b
 	docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/station_to_station_travel_time.sql
 	docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/01_insert_c11.sql
 	docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/02_add_stst_index.sql
+	docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/03_add_train_departure_info_index.sql
 	```
 	See the [Database Scripts (`sql/`)](#database-scripts-sql) section below for details on each script.
 
@@ -162,6 +163,7 @@ The `sql/` directory contains initialization, seed, and upgrade scripts (this re
 | `station_to_station_travel_time.sql` | After first app startup | Seeds base station-to-station distance rows. Targets `metrohero` via `\c metrohero`. |
 | `01_insert_c11.sql` | After `station_to_station_travel_time.sql` | Adds Potomac Yard (`C11`) distances and removes the old `C10_C12`/`C12_C10` rows. Targets `metrohero` via `\c metrohero`. |
 | `02_add_stst_index.sql` | After first app startup (and on existing installs) | Adds the covering index `idx_stst_dep_arr_time` on `station_to_station_trip` using `CREATE INDEX CONCURRENTLY IF NOT EXISTS`. Safe to re-run, must run outside a transaction block, and omits `\c` so it applies to whichever `-d <dbname>` you specify. |
+| `03_add_train_departure_info_index.sql` | After first app startup (and on existing installs) | Adds the functional index `train_departure_info_departure_time_index` on `coalesce(observed_departure_time, scheduled_departure_time)` using `CREATE INDEX CONCURRENTLY IF NOT EXISTS` and runs `ANALYZE public.train_departure_info;` to avoid stale estimates/JIT overhead. Safe to re-run, must run outside a transaction block, and omits `\c`. |
 | `update_postgres_10_to_14.sql` | Only when upgrading a PostgreSQL 10 DB to 14 | Replaces `array_accum(anyarray)` with `array_accum(anycompatiblearray)`. Not needed on fresh PostgreSQL 14+ installs. |
 
 Example usage on a bare-metal server (replace `<dbname>` with e.g. `metrohero` or `metrohero-dev`):
@@ -174,6 +176,7 @@ sudo -u postgres psql -d <dbname> -f sql/sql_routines.sql
 sudo -u postgres psql -d <dbname> -f sql/station_to_station_travel_time.sql
 sudo -u postgres psql -d <dbname> -f sql/01_insert_c11.sql
 sudo -u postgres psql -d <dbname> -f sql/02_add_stst_index.sql
+sudo -u postgres psql -d <dbname> -f sql/03_add_train_departure_info_index.sql
 ```
 
 Example usage with Docker Compose (note that `station_to_station_travel_time.sql` and `01_insert_c11.sql` include `\c metrohero`, which works with the default Compose database name):
@@ -182,9 +185,10 @@ Example usage with Docker Compose (note that `station_to_station_travel_time.sql
 docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/station_to_station_travel_time.sql
 docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/01_insert_c11.sql
 docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/02_add_stst_index.sql
+docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/03_add_train_departure_info_index.sql
 ```
 
-> **Note:** On existing databases with a different name (such as `metrohero-dev`), `02_add_stst_index.sql` targets whichever database you pass to `-d`. Double-check `sql_routines.sql`, `station_to_station_travel_time.sql`, and `01_insert_c11.sql` before running them against a non-`metrohero` database, because they contain `\c metrohero` on line 1.
+> **Note:** On existing databases with a different name (such as `metrohero-dev`), `02_add_stst_index.sql` and `03_add_train_departure_info_index.sql` target whichever database you pass to `-d`. Double-check `sql_routines.sql`, `station_to_station_travel_time.sql`, and `01_insert_c11.sql` before running them against a non-`metrohero` database, because they contain `\c metrohero` on line 1.
 
 ## Usage
 

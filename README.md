@@ -33,12 +33,9 @@ The setup instructions below assume that docker or docker desktop have already b
 
 6. Once postgres and spring boot have started (so Hibernate has created the tables), open another terminal and populate the `station_to_station_travel_time` table and apply any numbered scripts in `sql/`:
 	```bash
-	docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/station_to_station_travel_time.sql
-	docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/01_insert_c11.sql
-	docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/02_add_stst_index.sql
-	docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/03_add_train_departure_info_index.sql
+	./sql/run_migrations.sh --docker --include-seed
 	```
-	See the [Database Scripts (`sql/`)](#database-scripts-sql) section below for details on each script.
+	See the [Database Scripts (`sql/`)](#database-scripts-sql) section below for details on each script and options.
 
 7. Once step 4 is complete, restart docker compose to ensure changes are picked up:
 	```
@@ -155,40 +152,47 @@ Note, that LetsEncrypt certificates are valid for 90 days and require fairly-fre
 
 ## Database Scripts (`sql/`)
 
-The `sql/` directory contains initialization, seed, and upgrade scripts (this repo does not use Flyway or Liquibase, so schema/index scripts are run manually). Run numbered scripts in order after Hibernate has created the tables on first startup.
+The `sql/` directory contains initialization, seed, and numbered upgrade scripts. This repo does not use Flyway or Liquibase; instead, [sql/run_migrations.sh](sql/run_migrations.sh) runs scripts in order and tracks what has already been applied in `public.schema_migrations`.
 
 | Script | When to run | Notes |
 | --- | --- | --- |
-| `sql_routines.sql` | Before first app startup | Creates custom PostgreSQL functions, aggregates (uses `anycompatiblearray`, requires PostgreSQL 14+), and the `btree_gist` extension. Auto-loaded by Docker Compose on a fresh `pgdata` volume. |
-| `station_to_station_travel_time.sql` | After first app startup | Seeds base station-to-station distance rows. Targets `metrohero` via `\c metrohero`. |
-| `01_insert_c11.sql` | After `station_to_station_travel_time.sql` | Adds Potomac Yard (`C11`) distances and removes the old `C10_C12`/`C12_C10` rows. Targets `metrohero` via `\c metrohero`. |
+| `run_migrations.sh` | Fresh installs and upgrades | Runs numbered `[0-9][0-9]_*.sql` scripts in order, tracks applied scripts in `public.schema_migrations`, omits `--single-transaction` (so `CREATE INDEX CONCURRENTLY` works), and strips hardcoded `\c` lines so every script targets `-d <dbname>`. |
+| `sql_routines.sql` | Before first app startup | Creates custom PostgreSQL functions, aggregates (uses `anycompatiblearray`, requires PostgreSQL 14+), and the `btree_gist` extension. Auto-loaded by Docker Compose on a fresh `pgdata` volume; pass `--include-routines` for bare-metal setup. |
+| `station_to_station_travel_time.sql` | After first app startup | Seeds base station-to-station distance rows. Included with `--include-seed`. |
+| `01_insert_c11.sql` | After `station_to_station_travel_time.sql` | Adds Potomac Yard (`C11`) distances and removes the old `C10_C12`/`C12_C10` rows. |
 | `02_add_stst_index.sql` | After first app startup (and on existing installs) | Adds the covering index `idx_stst_dep_arr_time` on `station_to_station_trip` using `CREATE INDEX CONCURRENTLY IF NOT EXISTS`. Safe to re-run, must run outside a transaction block, and omits `\c` so it applies to whichever `-d <dbname>` you specify. |
 | `03_add_train_departure_info_index.sql` | After first app startup (and on existing installs) | Adds the functional index `train_departure_info_departure_time_index` on `coalesce(observed_departure_time, scheduled_departure_time)` using `CREATE INDEX CONCURRENTLY IF NOT EXISTS` and runs `ANALYZE public.train_departure_info;` to avoid stale estimates/JIT overhead. Safe to re-run, must run outside a transaction block, and omits `\c`. |
 | `update_postgres_10_to_14.sql` | Only when upgrading a PostgreSQL 10 DB to 14 | Replaces `array_accum(anyarray)` with `array_accum(anycompatiblearray)`. Not needed on fresh PostgreSQL 14+ installs. |
 
-Example usage on a bare-metal server (replace `<dbname>` with e.g. `metrohero` or `metrohero-dev`):
+### Using `sql/run_migrations.sh`
+
+Bare-metal server (replace `<dbname>` with e.g. `metrohero` or `metrohero-dev`):
 
 ```bash
 # Fresh DB only, before first startup:
-sudo -u postgres psql -d <dbname> -f sql/sql_routines.sql
+sudo -u postgres ./sql/run_migrations.sh -d <dbname> --include-routines --dry-run
+sudo -u postgres ./sql/run_migrations.sh -d <dbname> --include-routines
 
-# After first startup (and when upgrading existing installs):
-sudo -u postgres psql -d <dbname> -f sql/station_to_station_travel_time.sql
-sudo -u postgres psql -d <dbname> -f sql/01_insert_c11.sql
-sudo -u postgres psql -d <dbname> -f sql/02_add_stst_index.sql
-sudo -u postgres psql -d <dbname> -f sql/03_add_train_departure_info_index.sql
+# Check applied vs. pending scripts:
+sudo -u postgres ./sql/run_migrations.sh -d <dbname> --status
+
+# Apply pending numbered scripts (add --include-seed on a fresh DB):
+sudo -u postgres ./sql/run_migrations.sh -d <dbname> --dry-run
+sudo -u postgres ./sql/run_migrations.sh -d <dbname>
+
+# If you already ran a script manually, record it without re-running:
+sudo -u postgres ./sql/run_migrations.sh -d <dbname> --mark-applied 02_add_stst_index.sql
+sudo -u postgres ./sql/run_migrations.sh -d <dbname> --mark-applied 03_add_train_departure_info_index.sql
 ```
 
-Example usage with Docker Compose (note that `station_to_station_travel_time.sql` and `01_insert_c11.sql` include `\c metrohero`, which works with the default Compose database name):
+Docker Compose (defaults to container `metrohero-server-db-1`, database `metrohero`):
 
 ```bash
-docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/station_to_station_travel_time.sql
-docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/01_insert_c11.sql
-docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/02_add_stst_index.sql
-docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/03_add_train_departure_info_index.sql
+./sql/run_migrations.sh --docker --status
+./sql/run_migrations.sh --docker --include-seed
 ```
 
-> **Note:** On existing databases with a different name (such as `metrohero-dev`), `02_add_stst_index.sql` and `03_add_train_departure_info_index.sql` target whichever database you pass to `-d`. Double-check `sql_routines.sql`, `station_to_station_travel_time.sql`, and `01_insert_c11.sql` before running them against a non-`metrohero` database, because they contain `\c metrohero` on line 1.
+> **Note:** Running scripts manually with `psql -d <dbname> -f ...` still works, though `sql_routines.sql`, `station_to_station_travel_time.sql`, and `01_insert_c11.sql` contain `\c metrohero` on line 1 (which switches to `metrohero` if run directly against a differently named DB like `metrohero-dev`). `run_migrations.sh` strips hardcoded `\c` lines automatically so every script targets `-d <dbname>`.
 
 ## Usage
 

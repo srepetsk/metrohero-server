@@ -198,6 +198,14 @@ if [[ "$MODE" == "mark" ]]; then
   exit 0
 fi
 
+if [[ ! -r "$SCRIPT_DIR" || ! -x "$SCRIPT_DIR" ]]; then
+  echo "Error: current user '$(id -un)' does not have permission to list '$SCRIPT_DIR'." >&2
+  echo "If running via 'sudo -u postgres' inside /root, either:" >&2
+  echo "  - copy the sql/ directory to a readable path (e.g. /tmp/mh-sql) and run from there, or" >&2
+  echo "  - run as a user that can read '$SCRIPT_DIR' using '--host 127.0.0.1'." >&2
+  exit 1
+fi
+
 collect_scripts
 
 if [[ ${#SCRIPTS[@]} -eq 0 ]]; then

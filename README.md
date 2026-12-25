@@ -193,6 +193,15 @@ Docker Compose (defaults to container `metrohero-server-db-1`, database `metrohe
 ```
 
 > **Note:** Running scripts manually with `psql -d <dbname> -f ...` still works, though `sql_routines.sql`, `station_to_station_travel_time.sql`, and `01_insert_c11.sql` contain `\c metrohero` on line 1 (which switches to `metrohero` if run directly against a differently named DB like `metrohero-dev`). `run_migrations.sh` strips hardcoded `\c` lines automatically so every script targets `-d <dbname>`.
+>
+> **Running from `/root`:** If the repo lives under `/root`, `sudo -u postgres` cannot list `sql/` (the script exits with a permission error), and running as `root` over the local Unix socket fails with `Peer authentication failed for user "postgres"`. Either:
+> - **Use TCP password auth as `root`:** `./sql/run_migrations.sh --host 127.0.0.1 -U postgres -d <dbname> --status`
+> - **Copy `sql/` to a readable path and run as `postgres` (peer auth):**
+>   ```bash
+>   cp -r sql /tmp/mh-sql
+>   sudo -u postgres /tmp/mh-sql/run_migrations.sh -d <dbname> --status
+>   ```
+>   Remove `/tmp/mh-sql` when finished. Note that `--status` is already read-only (no need to combine with `--dry-run`).
 
 ## Usage
 

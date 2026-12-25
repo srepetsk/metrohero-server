@@ -27,7 +27,9 @@ public interface StationToStationTripRepository extends CrudRepository<StationTo
     @Query(nativeQuery = true,
             value = "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY trip_duration) " +
                     "FROM station_to_station_trip stst " +
-                    "WHERE stst.departing_station_code = ?1 AND stst.arriving_station_code = ?2"
+                    "WHERE stst.departing_station_code = ?1 " +
+                    "AND stst.arriving_station_code = ?2 " +
+                    "AND stst.departing_time >= (NOW() - INTERVAL '90 days')"
     )
     BigDecimal getMedianTripDuration(String fromStationCode, String toStationCode);
 

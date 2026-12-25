@@ -52,6 +52,12 @@ Examples:
 
   # Record scripts that were already applied manually
   sudo -u postgres ./sql/run_migrations.sh -d metrohero --mark-applied 01_insert_c11.sql
+
+  # Pass DB password via PGPASSWORD (forwarded to docker exec when using --docker)
+  read -rs PGPASSWORD && export PGPASSWORD
+  ./sql/run_migrations.sh --host 127.0.0.1 -U postgres -d metrohero-dev --status
+  ./sql/run_migrations.sh --host 127.0.0.1 -U postgres -d metrohero-dev
+  unset PGPASSWORD
 EOF
 }
 
@@ -117,8 +123,13 @@ done
 
 PSQL_ARGS=(-v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME")
 if [[ -n "$DOCKER_CONTAINER" ]]; then
+  DOCKER_EXEC_ARGS=(-i)
+  if [[ -n "${PGPASSWORD:-}" ]]; then
+    # Forward PGPASSWORD by name so the value stays out of process arguments
+    DOCKER_EXEC_ARGS+=(-e PGPASSWORD)
+  fi
   run_psql() {
-    docker exec -i "$DOCKER_CONTAINER" psql "${PSQL_ARGS[@]}" "$@"
+    docker exec "${DOCKER_EXEC_ARGS[@]}" "$DOCKER_CONTAINER" psql "${PSQL_ARGS[@]}" "$@"
   }
 else
   if [[ -n "$DB_HOST" ]]; then

@@ -196,6 +196,13 @@ Docker Compose (defaults to container `metrohero-server-db-1`, database `metrohe
 >
 > **Running from `/root`:** If the repo lives under `/root`, `sudo -u postgres` cannot list `sql/` (the script exits with a permission error), and running as `root` over the local Unix socket fails with `Peer authentication failed for user "postgres"`. Either:
 > - **Use TCP password auth as `root`:** `./sql/run_migrations.sh --host 127.0.0.1 -U postgres -d <dbname> --status`
+>   - To avoid repeated password prompts (without saving the password to shell history), export `PGPASSWORD` for the session (it is read natively by `psql` and forwarded by name to `docker exec -e PGPASSWORD` in `--docker` mode):
+>     ```bash
+>     read -rs PGPASSWORD && export PGPASSWORD
+>     ./sql/run_migrations.sh --host 127.0.0.1 -U postgres -d <dbname> --status
+>     ./sql/run_migrations.sh --host 127.0.0.1 -U postgres -d <dbname>
+>     unset PGPASSWORD
+>     ```
 > - **Copy `sql/` to a readable path and run as `postgres` (peer auth):**
 >   ```bash
 >   cp -r sql /tmp/mh-sql

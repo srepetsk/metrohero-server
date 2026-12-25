@@ -31,10 +31,13 @@ The setup instructions below assume that docker or docker desktop have already b
 	WMATA_DEVELOPMENT_APIKEY=your-secondary-key WMATA_PRODUCTION_APIKEY=your-primary-key docker compose up
 	```
 
-6. Once postgres and spring boot have started, open another terminal and populate the station_to_station_travel_time table in postgres:
+6. Once postgres and spring boot have started (so Hibernate has created the tables), open another terminal and populate the `station_to_station_travel_time` table and apply any numbered scripts in `sql/`:
+	```bash
+	docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/station_to_station_travel_time.sql
+	docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/01_insert_c11.sql
+	docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/02_add_stst_index.sql
 	```
-	docker exec -it metrohero-server-db-1 bash -c "psql -U postgres -d metrohero -f ./home/station_to_station_travel_time.sql"
-	```
+	See the [Database Scripts (`sql/`)](#database-scripts-sql) section below for details on each script.
 
 7. Once step 4 is complete, restart docker compose to ensure changes are picked up:
 	```
@@ -132,7 +135,7 @@ The setup instructions below are for Ubuntu 16.04. They may work for newer versi
 	$ psql -f sql/station_to_station_travel_time.sql
 	```
 
-9. Run any additional numbered scripts in the `sql` directory, in the order they are numbered.
+9. Run any additional numbered scripts in the `sql` directory, in the order they are numbered (see [Database Scripts (`sql/`)](#database-scripts-sql) below).
 
 10. Follow step 1 of the Usage section to populate your WMATA API keys
 
@@ -148,6 +151,40 @@ Note, that LetsEncrypt certificates are valid for 90 days and require fairly-fre
 	```screen -U
 	 mvn spring-boot:run -Dspring-boot.run.jvmArguments="-Xmx8g"
 	```
+
+## Database Scripts (`sql/`)
+
+The `sql/` directory contains initialization, seed, and upgrade scripts (this repo does not use Flyway or Liquibase, so schema/index scripts are run manually). Run numbered scripts in order after Hibernate has created the tables on first startup.
+
+| Script | When to run | Notes |
+| --- | --- | --- |
+| `sql_routines.sql` | Before first app startup | Creates custom PostgreSQL functions, aggregates (uses `anycompatiblearray`, requires PostgreSQL 14+), and the `btree_gist` extension. Auto-loaded by Docker Compose on a fresh `pgdata` volume. |
+| `station_to_station_travel_time.sql` | After first app startup | Seeds base station-to-station distance rows. Targets `metrohero` via `\c metrohero`. |
+| `01_insert_c11.sql` | After `station_to_station_travel_time.sql` | Adds Potomac Yard (`C11`) distances and removes the old `C10_C12`/`C12_C10` rows. Targets `metrohero` via `\c metrohero`. |
+| `02_add_stst_index.sql` | After first app startup (and on existing installs) | Adds the covering index `idx_stst_dep_arr_time` on `station_to_station_trip` using `CREATE INDEX CONCURRENTLY IF NOT EXISTS`. Safe to re-run, must run outside a transaction block, and omits `\c` so it applies to whichever `-d <dbname>` you specify. |
+| `update_postgres_10_to_14.sql` | Only when upgrading a PostgreSQL 10 DB to 14 | Replaces `array_accum(anyarray)` with `array_accum(anycompatiblearray)`. Not needed on fresh PostgreSQL 14+ installs. |
+
+Example usage on a bare-metal server (replace `<dbname>` with e.g. `metrohero` or `metrohero-dev`):
+
+```bash
+# Fresh DB only, before first startup:
+sudo -u postgres psql -d <dbname> -f sql/sql_routines.sql
+
+# After first startup (and when upgrading existing installs):
+sudo -u postgres psql -d <dbname> -f sql/station_to_station_travel_time.sql
+sudo -u postgres psql -d <dbname> -f sql/01_insert_c11.sql
+sudo -u postgres psql -d <dbname> -f sql/02_add_stst_index.sql
+```
+
+Example usage with Docker Compose (note that `station_to_station_travel_time.sql` and `01_insert_c11.sql` include `\c metrohero`, which works with the default Compose database name):
+
+```bash
+docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/station_to_station_travel_time.sql
+docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/01_insert_c11.sql
+docker exec -i metrohero-server-db-1 psql -U postgres -d metrohero < sql/02_add_stst_index.sql
+```
+
+> **Note:** On existing databases with a different name (such as `metrohero-dev`), `02_add_stst_index.sql` targets whichever database you pass to `-d`. Double-check `sql_routines.sql`, `station_to_station_travel_time.sql`, and `01_insert_c11.sql` before running them against a non-`metrohero` database, because they contain `\c metrohero` on line 1.
 
 ## Usage
 

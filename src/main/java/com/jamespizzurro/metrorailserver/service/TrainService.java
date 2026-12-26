@@ -25,7 +25,6 @@ import org.springframework.web.client.RestTemplate;
 
 import javax.annotation.PostConstruct;
 import java.io.*;
-import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.nio.file.Paths;
 import java.text.SimpleDateFormat;
@@ -2374,58 +2373,76 @@ public class TrainService {
     // this should be invoked *after* buildStationToStationCircuitsMap has been invoked
     // (due to dependency on this.stationTrackCircuitMap)
     private void buildStationToStationMaps() {
+        long startTimeMs = System.currentTimeMillis();
         logger.info("Building station-to-station duration and trip maps...");
+
+        // cache database table once up front instead of issuing per-row findById calls and a second findAll
+        Map<String, StationToStationTravelTime> stationToStationInfoMap = new HashMap<>();
+        for (StationToStationTravelTime ststt : this.stationToStationTravelTimeRepository.findAll()) {
+            stationToStationInfoMap.put(ststt.getStationCodesKey(), ststt);
+        }
 
         Set<String> stationCodes = new HashSet<>();
 
         // load static defaults of neighboring station trip durations
         Set<StationToStationTravelTime> stationToStationTravelTimes = new HashSet<>();
-        Scanner scanner = new Scanner(Thread.currentThread().getContextClassLoader().getResourceAsStream("station_durations.csv"));
-        while (scanner.hasNextLine()) {
-            String row = scanner.nextLine();
-            String[] rowData = row.split(",");
-            if (rowData.length != 3) {
-                logger.error("Malformed row data in station_durations.csv: " + row);
-                break;
-            }
+        try (Scanner scanner = new Scanner(Objects.requireNonNull(
+                Thread.currentThread().getContextClassLoader().getResourceAsStream("station_durations.csv"),
+                "station_durations.csv not found on classpath"))) {
+            while (scanner.hasNextLine()) {
+                String row = scanner.nextLine();
+                String[] rowData = row.split(",");
+                if (rowData.length != 3) {
+                    logger.error("Malformed row data in station_durations.csv: " + row);
+                    break;
+                }
 
-            String stationCode1 = rowData[0];
-            String stationCode2 = rowData[1];
-            Double duration;
-            try {
-                duration = Double.valueOf(rowData[2]);
-            } catch (NumberFormatException e) {
-                e.printStackTrace();
-                break;
-            }
-            if (stationCode1 == null || stationCode2 == null) {
-                break;
-            }
+                String stationCode1 = rowData[0];
+                String stationCode2 = rowData[1];
+                try {
+                    Double.valueOf(rowData[2]);
+                } catch (NumberFormatException e) {
+                    e.printStackTrace();
+                    break;
+                }
+                if (stationCode1 == null || stationCode2 == null) {
+                    break;
+                }
 
-            stationCodes.addAll(Arrays.asList(stationCode1, stationCode2));
+                stationCodes.add(stationCode1);
+                stationCodes.add(stationCode2);
 
-            if (this.stationToStationTravelTimeRepository.findById(stationCode1 + "_" + stationCode2).orElse(null) == null) {
-                stationToStationTravelTimes.add(new StationToStationTravelTime(stationCode1, stationCode2, null));
-            }
-            if (this.stationToStationTravelTimeRepository.findById(stationCode2 + "_" + stationCode1).orElse(null) == null) {
-                stationToStationTravelTimes.add(new StationToStationTravelTime(stationCode2, stationCode1, null));
+                String key12 = stationCode1 + "_" + stationCode2;
+                if (!stationToStationInfoMap.containsKey(key12)) {
+                    stationToStationTravelTimes.add(new StationToStationTravelTime(stationCode1, stationCode2, null));
+                }
+                String key21 = stationCode2 + "_" + stationCode1;
+                if (!stationToStationInfoMap.containsKey(key21)) {
+                    stationToStationTravelTimes.add(new StationToStationTravelTime(stationCode2, stationCode1, null));
+                }
             }
         }
-        scanner.close();
-        this.stationToStationTravelTimeRepository.saveAll(stationToStationTravelTimes);
+        if (!stationToStationTravelTimes.isEmpty()) {
+            for (StationToStationTravelTime saved : this.stationToStationTravelTimeRepository.saveAll(stationToStationTravelTimes)) {
+                stationToStationInfoMap.put(saved.getStationCodesKey(), saved);
+            }
+        }
 
-        // cache database table for easy access
-        Map<String, StationToStationTravelTime> stationToStationInfoMap = new HashMap<>();
-        Map<String, Double> stationToStationDurationMap = new HashMap<>();
-        Map<String, Double> stationToStationMedianDurationMap = new HashMap<>();
-        for (StationToStationTravelTime ststt : this.stationToStationTravelTimeRepository.findAll()) {
-            stationToStationInfoMap.put(ststt.getStationCodesKey(), ststt);
+        // fetch recent average and median trip durations for all neighboring station pairs in a single query
+        Map<String, Double> stationToStationDurationMap = new HashMap<>(stationToStationInfoMap.size());
+        Map<String, Double> stationToStationMedianDurationMap = new HashMap<>(stationToStationInfoMap.size());
+        for (Object[] row : this.stationToStationTripRepository.getRecentAverageAndMedianTripDurations()) {
+            String stationCodesKey = (String) row[0];
+            stationToStationDurationMap.put(stationCodesKey, (row[1] != null) ? ((Number) row[1]).doubleValue() : 999d);
+            stationToStationMedianDurationMap.put(stationCodesKey, (row[2] != null) ? ((Number) row[2]).doubleValue() : 999d);
+        }
 
-            BigDecimal rawRecentAverageTripDuration = this.stationToStationTripRepository.getRecentAverageTripDuration(ststt.getFromStationCode(), ststt.getToStationCode());
-            stationToStationDurationMap.put(ststt.getStationCodesKey(), (rawRecentAverageTripDuration != null) ? rawRecentAverageTripDuration.doubleValue() : 999d);
-
-            BigDecimal rawMedianTripDuration = this.stationToStationTripRepository.getMedianTripDuration(ststt.getFromStationCode(), ststt.getToStationCode());
-            stationToStationMedianDurationMap.put(ststt.getStationCodesKey(), (rawMedianTripDuration != null) ? rawMedianTripDuration.doubleValue() : 999d);
+        // build adjacency list once from cached neighboring station edges for fast path lookup
+        Map<String, List<String>> adjacencyMap = new HashMap<>(stationCodes.size());
+        for (StationToStationTravelTime ststt : stationToStationInfoMap.values()) {
+            if (stationToStationDurationMap.containsKey(ststt.getStationCodesKey())) {
+                adjacencyMap.computeIfAbsent(ststt.getFromStationCode(), k -> new ArrayList<>()).add(ststt.getToStationCode());
+            }
         }
 
         // derive trip durations for every combination of valid to/from stations using cached neighboring station trip durations
@@ -2434,24 +2451,33 @@ public class TrainService {
         Map<String, List<String>> stationToStationTripMap = new HashMap<>();
         for (String stationCode1 : stationCodes) {
             for (String stationCode2 : stationCodes) {
+                if (stationCode1.equals(stationCode2)) {
+                    continue;
+                }
+
                 Set<String> tripStationCodes = getStationCodes(stationCode1, stationCode2);
-                Double duration = getStationToStationTripDuration(stationToStationDurationMap, tripStationCodes, stationCode1, stationCode2);
+                if (tripStationCodes == null || tripStationCodes.isEmpty()) {
+                    continue;
+                }
+
+                List<String> stationToStationTrip = findStationToStationTrip(adjacencyMap, stationCode1, stationCode2, tripStationCodes);
+                if (stationToStationTrip == null || stationToStationTrip.isEmpty()) {
+                    continue;
+                }
+
+                Double duration = computeTripDuration(stationToStationDurationMap, stationToStationTrip);
                 if (duration == null) {
                     continue;
                 }
-                derivedStationToStationDurationMap.put(stationCode1 + "_" + stationCode2, duration);
-                Double medianDuration = getStationToStationTripDuration(stationToStationMedianDurationMap, tripStationCodes, stationCode1, stationCode2);
+                String stationCodesKey = stationCode1 + "_" + stationCode2;
+                derivedStationToStationDurationMap.put(stationCodesKey, duration);
+
+                Double medianDuration = computeTripDuration(stationToStationMedianDurationMap, stationToStationTrip);
                 if (medianDuration == null) {
                     continue;
                 }
-                derivedStationToStationMedianDurationMap.put(stationCode1 + "_" + stationCode2, medianDuration);
-
-                List<String> stationToStationTrip = getStationToStationTrip(stationToStationDurationMap, stationCode1, stationCode2, tripStationCodes);
-                if (stationToStationTrip == null || stationToStationTrip.isEmpty()) {
-                    // this should never happen
-                    continue;
-                }
-                stationToStationTripMap.put(stationCode1 + "_" + stationCode2, stationToStationTrip);
+                derivedStationToStationMedianDurationMap.put(stationCodesKey, medianDuration);
+                stationToStationTripMap.put(stationCodesKey, stationToStationTrip);
             }
         }
 
@@ -2460,92 +2486,69 @@ public class TrainService {
         this.stationToStationMedianDurationMap = derivedStationToStationMedianDurationMap;
         this.stationToStationTripMap = stationToStationTripMap;
 
-        logger.info("...successfully built station-to-station duration and trip maps!");
+        logger.info("...successfully built station-to-station duration and trip maps in {}ms!", System.currentTimeMillis() - startTimeMs);
     }
-    private Double getStationToStationTripDuration(Map<String, Double> stationToStationDurationMap, Set<String> availableStationCodes, String fromStationCode, String toStationCode) {
-        if (StringUtils.isEmpty(fromStationCode) || StringUtils.isEmpty(toStationCode) || fromStationCode.equals(toStationCode) || availableStationCodes == null || availableStationCodes.isEmpty()) {
-            return null;
-        }
 
-        return getStationToStationTripDuration(stationToStationDurationMap, availableStationCodes, fromStationCode, toStationCode, 0, new HashSet<>());
-    }
-    private Double getStationToStationTripDuration(Map<String, Double> stationToStationDurationMap, Set<String> availableStationCodes, String fromStationCode, String toStationCode, double tripDuration, Set<String> visitedStations) {
-        if (fromStationCode.equals(toStationCode)) {
-            return tripDuration;
-        }
-
-        Set<String> newVisitedStations = new HashSet<>(visitedStations);
-        newVisitedStations.add(fromStationCode);
-
-        for (String stationCode : availableStationCodes) {
-            if (newVisitedStations.contains(stationCode)) {
-                continue;
-            }
-
-            Double additionalTripDuration = stationToStationDurationMap.get(fromStationCode + "_" + stationCode);
+    private Double computeTripDuration(Map<String, Double> stationToStationDurationMap, List<String> trip) {
+        double totalDuration = 0d;
+        for (int i = 0; i < trip.size() - 1; i++) {
+            Double additionalTripDuration = stationToStationDurationMap.get(trip.get(i) + "_" + trip.get(i + 1));
             if (additionalTripDuration == null) {
-                continue;
+                return null;
             }
-
-            Set<String> newAvailableStationCodes = new HashSet<>(availableStationCodes);
-            newAvailableStationCodes.remove(stationCode);
-
             // factor in estimated station boarding time
-            if (newVisitedStations.size() > 1) {
-                additionalTripDuration += 1d;
-            } else {
+            if (i == 0) {
                 // at any given time, we can expect a train boarding at its current station to be there for about
                 // half the time we normally factor in for boarding time (assuming a normal distribution)
                 additionalTripDuration += 0.5d;
+            } else {
+                additionalTripDuration += 1d;
             }
-
-            Double totalTripDuration = getStationToStationTripDuration(stationToStationDurationMap, newAvailableStationCodes, stationCode, toStationCode, tripDuration + additionalTripDuration, newVisitedStations);
-            if (totalTripDuration == null) {
-                continue;
-            }
-
-            return totalTripDuration;
+            totalDuration += additionalTripDuration;
         }
-
-        return null;
+        return totalDuration;
     }
-    private List<String> getStationToStationTrip(Map<String, Double> stationToStationDurationMap, String fromStationCode, String toStationCode, Set<String> availableStationCodes) {
+
+    private List<String> findStationToStationTrip(Map<String, List<String>> adjacencyMap, String fromStationCode, String toStationCode, Set<String> availableStationCodes) {
         if (StringUtils.isEmpty(fromStationCode) || StringUtils.isEmpty(toStationCode) || fromStationCode.equals(toStationCode) || availableStationCodes == null || availableStationCodes.isEmpty()) {
             return null;
         }
 
-        return getStationToStationTrip(stationToStationDurationMap, fromStationCode, toStationCode, availableStationCodes, new ArrayList<>());
-    }
-    private List<String> getStationToStationTrip(Map<String, Double> stationToStationDurationMap, String fromStationCode, String toStationCode, Set<String> availableStationCodes, List<String> visitedStationCodes) {
-        List<String> newVisitedStationCodes = new ArrayList<>(visitedStationCodes);
-        newVisitedStationCodes.add(fromStationCode);
+        List<String> path = new ArrayList<>();
+        Set<String> visited = new HashSet<>();
+        path.add(fromStationCode);
+        visited.add(fromStationCode);
 
-        if (fromStationCode.equals(toStationCode)) {
-            return newVisitedStationCodes;
+        if (findStationToStationTripDfs(adjacencyMap, fromStationCode, toStationCode, availableStationCodes, visited, path)) {
+            return path;
         }
-
-        for (String stationCode : availableStationCodes) {
-            if (newVisitedStationCodes.contains(stationCode)) {
-                continue;
-            }
-
-            Double additionalTripDuration = stationToStationDurationMap.get(fromStationCode + "_" + stationCode);
-            if (additionalTripDuration == null) {
-                continue;
-            }
-
-            Set<String> newAvailableStationCodes = new HashSet<>(availableStationCodes);
-            newAvailableStationCodes.remove(stationCode);
-
-            List<String> stationToStationTrip = getStationToStationTrip(stationToStationDurationMap, stationCode, toStationCode, newAvailableStationCodes, newVisitedStationCodes);
-            if (stationToStationTrip == null) {
-                continue;
-            }
-
-            return stationToStationTrip;
-        }
-
         return null;
+    }
+
+    private boolean findStationToStationTripDfs(Map<String, List<String>> adjacencyMap, String currentStationCode, String toStationCode, Set<String> availableStationCodes, Set<String> visited, List<String> path) {
+        if (currentStationCode.equals(toStationCode)) {
+            return true;
+        }
+
+        List<String> neighbors = adjacencyMap.get(currentStationCode);
+        if (neighbors == null) {
+            return false;
+        }
+
+        for (String neighbor : neighbors) {
+            if (!availableStationCodes.contains(neighbor) || !visited.add(neighbor)) {
+                continue;
+            }
+
+            path.add(neighbor);
+            if (findStationToStationTripDfs(adjacencyMap, neighbor, toStationCode, availableStationCodes, visited, path)) {
+                return true;
+            }
+            path.remove(path.size() - 1);
+            visited.remove(neighbor);
+        }
+
+        return false;
     }
 
     @Scheduled(fixedDelay = 300000)  // every 5 minutes

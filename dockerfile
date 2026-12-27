@@ -1,4 +1,4 @@
-FROM eclipse-temurin:17-jre-alpine
+FROM eclipse-temurin:21-jre-alpine
 RUN apk add --no-cache tzdata
 ENV TZ=America/New_York
 RUN cp /usr/share/zoneinfo/America/New_York /etc/localtime

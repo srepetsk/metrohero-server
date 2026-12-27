@@ -72,9 +72,9 @@ To apply new changes to the docker image run the following commands
 
 The setup instructions below are for Ubuntu 16.04. They may work for newer versions of Ubuntu or other Debian-based distros too, but some modifications of the commands provided may be required. YMMV.
 
-1. Install Java 17 JRE:
+1. Install Java 21 JRE:
 	```
-	sudo apt install openjdk-17-jre-headless
+	sudo apt install openjdk-21-jre-headless
 	```
 
 2. Set the server timezone. The local server timezone will be used to calculate upcoming train departure times, so is important to set properly.
